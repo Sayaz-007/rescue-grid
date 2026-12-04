@@ -49,7 +49,7 @@ if(WIN32)
     add_executable(rescuegrid_desktop WIN32
         src/desktop_main.cpp
     )
-    target_link_libraries(rescuegrid_desktop PRIVATE rescuegrid_core user32 gdi32)
+    target_link_libraries(rescuegrid_desktop PRIVATE rescuegrid_core user32 gdi32 gdiplus)
     if(MSVC)
         target_compile_options(rescuegrid_desktop PRIVATE /W4 /permissive-)
     else()
