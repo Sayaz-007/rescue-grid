@@ -141,18 +141,44 @@ bool RescueManager::dispatchResources(const std::string& incidentId) {
         throw std::runtime_error("Dispatch failed: No available rescue vehicles in fleet.");
     }
 
-    // Mark resources unavailable
-    availableResp->setAvailability(false);
-    availableVeh->setAvailability(false);
+    return dispatchResources(incidentId, availableResp->getId(), availableVeh->getId());
+}
 
-    // Update their positions to the incident location
-    availableResp->setPosition(inc->getPosition());
-    availableVeh->setPosition(inc->getPosition());
+bool RescueManager::dispatchResources(const std::string& incidentId,
+                                      const std::string& responderId,
+                                      const std::string& vehicleId) {
+    Incident* inc = findIncident(incidentId);
+    if (!inc) {
+        throw std::invalid_argument("Incident with ID '" + incidentId + "' does not exist.");
+    }
+    if (inc->getStatus() == IncidentStatus::Resolved) {
+        throw std::logic_error("Incident '" + incidentId + "' is already resolved and cannot receive resources.");
+    }
+    if (inc->getStatus() == IncidentStatus::InProgress || inc->hasAssignedResources()) {
+        throw std::logic_error("Incident '" + incidentId + "' already has active resources assigned.");
+    }
 
-    // Assign to incident and transition status
-    inc->assignResources(availableResp->getId(), availableVeh->getId());
+    Responder* responder = findResponder(responderId);
+    if (!responder) {
+        throw std::invalid_argument("Responder with ID '" + responderId + "' does not exist.");
+    }
+    RescueVehicle* vehicle = findVehicle(vehicleId);
+    if (!vehicle) {
+        throw std::invalid_argument("Vehicle with ID '" + vehicleId + "' does not exist.");
+    }
+    if (!responder->isAvailable()) {
+        throw std::runtime_error("Dispatch failed: Responder '" + responderId + "' is unavailable.");
+    }
+    if (!vehicle->isAvailable()) {
+        throw std::runtime_error("Dispatch failed: Vehicle '" + vehicleId + "' is unavailable.");
+    }
+
+    responder->setAvailability(false);
+    vehicle->setAvailability(false);
+    responder->setPosition(inc->getPosition());
+    vehicle->setPosition(inc->getPosition());
+    inc->assignResources(responder->getId(), vehicle->getId());
     inc->setStatus(IncidentStatus::InProgress);
-
     return true;
 }
 

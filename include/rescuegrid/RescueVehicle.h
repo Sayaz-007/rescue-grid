@@ -2,7 +2,9 @@
 #define RESCUEGRID_RESCUEVEHICLE_H
 
 #include "rescuegrid/Position.h"
+#include "rescuegrid/VehicleRole.h"
 
+#include <memory>
 #include <string>
 
 namespace rescuegrid {
@@ -86,6 +88,9 @@ public:
      */
     std::string getTypeString() const;
 
+    /** @brief Runs the vehicle-type-specific response through its role object. */
+    std::string respondTo(const Incident& incident) const;
+
     /**
      * @brief Formats vehicle details as a readable string.
      * @return Formatted multi-property string.
@@ -102,6 +107,7 @@ private:
     VehicleType m_type;
     Position m_position;
     bool m_isAvailable;
+    std::shared_ptr<const VehicleRole> m_role;
 };
 
 } // namespace rescuegrid

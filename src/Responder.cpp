@@ -21,6 +21,20 @@ Responder::Responder(const std::string& id,
     if (m_name.empty()) {
         throw std::invalid_argument("Responder name cannot be empty.");
     }
+
+    switch (m_specialization) {
+        case ResponderSpecialization::Firefighter:
+            m_role = std::make_shared<FirefighterRole>();
+            break;
+        case ResponderSpecialization::Paramedic:
+            m_role = std::make_shared<ParamedicRole>();
+            break;
+        case ResponderSpecialization::RescueSpecialist:
+            m_role = std::make_shared<RescueSpecialistRole>();
+            break;
+        default:
+            throw std::invalid_argument("Unknown responder specialization.");
+    }
 }
 
 const std::string& Responder::getId() const {
@@ -56,16 +70,11 @@ void Responder::setAvailability(bool available) {
 }
 
 std::string Responder::getSpecializationString() const {
-    switch (m_specialization) {
-        case ResponderSpecialization::Firefighter:
-            return "Firefighter";
-        case ResponderSpecialization::Paramedic:
-            return "Paramedic";
-        case ResponderSpecialization::RescueSpecialist:
-            return "RescueSpecialist";
-        default:
-            return "Unknown";
-    }
+    return m_role->getName();
+}
+
+std::string Responder::respondTo(const Incident& incident) const {
+    return m_role->respondTo(incident);
 }
 
 std::string Responder::toString() const {

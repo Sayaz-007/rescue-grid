@@ -345,7 +345,7 @@ int main() {
     std::cout << "                    RescueGrid                      \n";
     std::cout << "====================================================\n";
     std::cout << "Description : Disaster response and evacuation simulator\n";
-    std::cout << "Phase       : Phase 4 - Mid-Semester OOP Demonstration\n";
+    std::cout << "Phase       : Stage 7 - Verification & Tooling\n";
     std::cout << "Status      : System initialized successfully.\n";
     std::cout << "====================================================\n";
 

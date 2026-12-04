@@ -153,6 +153,11 @@ public:
      */
     bool dispatchResources(const std::string& incidentId);
 
+    /** Dispatches a specifically selected available responder/vehicle pair. */
+    bool dispatchResources(const std::string& incidentId,
+                           const std::string& responderId,
+                           const std::string& vehicleId);
+
     /**
      * @brief Updates the lifecycle status of an incident following strict lifecycle rules.
      *

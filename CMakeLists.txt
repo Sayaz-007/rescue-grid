@@ -16,11 +16,17 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Core domain library
 add_library(rescuegrid_core STATIC
+    src/CityGrid.cpp
+    src/EvacuationPlanner.cpp
     src/Position.cpp
     src/Incident.cpp
     src/Responder.cpp
+    src/ResponderRole.cpp
     src/RescueVehicle.cpp
+    src/VehicleRole.cpp
     src/RescueManager.cpp
+    src/RoutePlanner.cpp
+    src/SimulationEngine.cpp
 )
 
 target_include_directories(rescuegrid_core
@@ -37,6 +43,19 @@ add_executable(RescueGrid
 )
 
 target_link_libraries(RescueGrid PRIVATE rescuegrid_core)
+
+# Native Windows desktop interface; the console application remains available.
+if(WIN32)
+    add_executable(rescuegrid_desktop WIN32
+        src/desktop_main.cpp
+    )
+    target_link_libraries(rescuegrid_desktop PRIVATE rescuegrid_core user32 gdi32)
+    if(MSVC)
+        target_compile_options(rescuegrid_desktop PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(rescuegrid_desktop PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endif()
 
 # Compiler warning flags
 if(MSVC)
@@ -63,3 +82,15 @@ else()
 endif()
 
 add_test(NAME CoreClassTests COMMAND rescuegrid_tests)
+
+# Standalone performance benchmarks (kept out of CTest because timing varies by machine).
+add_executable(rescuegrid_benchmarks
+    benchmarks/benchmark_main.cpp
+)
+target_link_libraries(rescuegrid_benchmarks PRIVATE rescuegrid_core)
+
+if(MSVC)
+    target_compile_options(rescuegrid_benchmarks PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(rescuegrid_benchmarks PRIVATE -Wall -Wextra -Wpedantic)
+endif()

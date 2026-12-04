@@ -167,6 +167,17 @@ Execute the compiled application binary:
   ./build/RescueGrid
   ```
 
+### Run the Desktop Operations Dashboard (Windows)
+
+RescueGrid also includes a native Windows interface with a live city grid, incident queue, responder and vehicle availability, and controls for running a simulation tick, adding an incident, and resolving the selected incident. Build and launch it with:
+
+```powershell
+cmake --build build --config Release --target rescuegrid_desktop
+.\build\Release\rescuegrid_desktop.exe
+```
+
+The terminal application remains available as `RescueGrid.exe`. The desktop target uses the Windows API and does not add third-party UI dependencies.
+
 ### Run the Automated Tests
 
 Run the test suite using CTest:
@@ -190,13 +201,22 @@ Or execute the test binary directly:
   ./build/rescuegrid_tests
   ```
 
+### Run the Performance Benchmarks
+
+Build and run the standalone benchmark executable. It reports route-search and evacuation-allocation timings for fixed workloads; timings are informational and are not used as pass/fail thresholds.
+
+```powershell
+cmake --build build --config Release --target rescuegrid_benchmarks
+.\build\Release\rescuegrid_benchmarks.exe
+```
+
 ---
 
 ## Current Project Scope
 
-This project is currently in **Phase 4: Mid-Semester OOP Concept Demonstration**.
+This project has completed **Phase 4: Mid-Semester OOP Concept Demonstration** and **Stages 4–8**.
 
-The scope demonstrates key second-year Computer Science OOP principles prior to introducing inheritance:
+The scope demonstrates key second-year Computer Science OOP principles across the mid-semester foundation and the post-midterm polymorphism work:
 - **Classes & Objects**: Strong domain entity models (`Position`, `Incident`, `Responder`, `RescueVehicle`, `RescueManager`).
 - **Encapsulation & Data Hiding**: Private member variables with validated getters/setters and lifecycle invariant enforcement.
 - **Constructors & Destructors**: Default, parameterized, and virtual destructors ensuring clean object lifecycle handling.
@@ -206,9 +226,17 @@ The scope demonstrates key second-year Computer Science OOP principles prior to 
 - **Operator Overloading**: `operator==` and `operator!=` in `Position` for natural coordinate comparisons.
 - **Friend Functions**: `operator<<` declared as a friend in `Position` for seamless stream insertion and formatted rendering.
 - **Resource & Lifecycle Management**: Centralized deterministic dispatch, transition validation, and automatic release via `RescueManager`.
-- **Automated Verification**: Comprehensive unit test suite (13 test suites) integrated with CMake and CTest.
+- **Inheritance & Runtime Polymorphism**: Abstract responder and vehicle role interfaces with specialization-specific implementations.
+- **Spatial Model**: A bounded city grid validates coordinates, tracks cell traversability, and records fire hazards.
+- **Simulation Engine**: Discrete ticks retry deferred incidents and dispatch available resources; active fires spread across traversable cells.
+- **Routing & Evacuation**: BFS finds safe shortest routes; capacity-constrained min-cost flow allocates evacuees to shelters and route-aware dispatch selects nearby units.
+- **Automated Verification**: Comprehensive unit test suite (21 test suites) integrated with CMake and CTest.
+- **Performance Tooling**: Standalone route-planning and evacuation-allocation benchmark executable.
+- **Desktop Interface**: Native Windows operations dashboard with a live response grid and interactive incident and simulation controls.
 
-*Strictly excluded from this phase*: Inheritance/polymorphic hierarchies (reserved for post-midterm), AI pathfinding, optimization algorithms, constraint satisfaction, graphical user interfaces, databases, and network communication.
+The post-midterm work introduces abstract `ResponderRole` and `VehicleRole` interfaces with concrete implementations for each specialization. `Responder` and `RescueVehicle` delegate role-specific incident responses through virtual dispatch while preserving the existing manager and CLI interfaces. `CityGrid` supplies bounded traversable cells and fire hazard state; `SimulationEngine` advances ticks, retries deferred incidents, expands active fire hazards without crossing blocked cells, and selects a responder/vehicle pair using their combined shortest safe route. `RoutePlanner` and `EvacuationPlanner` handle safe paths and capacity-aware shelter assignments.
+
+*Still out of scope*: advanced AI techniques such as constraint satisfaction, databases, and network communication.
 
 ---
 
@@ -221,12 +249,18 @@ The scope demonstrates key second-year Computer Science OOP principles prior to 
    - Incident & resource management (`RescueManager`), deterministic dispatch, and interactive CLI.
 3. **Stage 3: Mid-Semester OOP Concepts Demonstration** *(Completed - Phase 4)*
    - Constructor and method overloading, operator overloading (`==`, `!=`), and friend functions (`<<`).
-4. **Stage 4: Abstract Hierarchy & Polymorphism** *(Next Stage - Post-Midterm)*
-   - Abstract `Responder` and `Vehicle` base classes with polymorphic behaviors.
-   - Spatial city grid container.
-5. **Stage 5: Simulation Engine & Event Loop**
-   - Discrete time-stepping, hazard propagation, and automated dispatch logic.
-6. **Stage 6: Evacuation & Routing Algorithms**
-   - Pathfinding, resource allocation, and evacuation optimization strategies.
-7. **Stage 7: Verification, Benchmarking & Tooling**
-   - Extended scenario suites, performance benchmarks, and reporting.
+4. **Stage 4: Abstract Hierarchy & Polymorphism** *(Completed)*
+   - Responder and vehicle role interfaces with specialization-specific polymorphic response behavior *(completed)*.
+   - Bounded `CityGrid` container with traversability state *(completed)*.
+5. **Stage 5: Simulation Engine & Event Loop** *(Completed)*
+   - Discrete ticks and automated dispatch with grid and resource availability checks.
+   - Fire hazard propagation constrained by blocked grid cells.
+6. **Stage 6: Evacuation & Routing Algorithms** *(Completed)*
+   - BFS shortest safe paths over traversable, non-hazardous grid cells.
+   - Capacity-aware min-cost flow allocation that maximizes evacuees placed, then minimizes total route distance; groups can split across shelters, with remaining counts reported.
+   - Route-aware responder and vehicle selection using combined safe path distance.
+7. **Stage 7: Verification, Benchmarking & Tooling** *(Completed)*
+   - Expanded scenario suites *(completed)*.
+   - Standalone performance benchmarks and reporting *(completed)*.
+8. **Stage 8: Desktop Operations Dashboard** *(Completed)*
+   - Native Windows dashboard with live map, incident queue, status cards, and interactive simulation controls.

@@ -2,7 +2,9 @@
 #define RESCUEGRID_RESPONDER_H
 
 #include "rescuegrid/Position.h"
+#include "rescuegrid/ResponderRole.h"
 
+#include <memory>
 #include <string>
 
 namespace rescuegrid {
@@ -103,6 +105,9 @@ public:
      */
     std::string getSpecializationString() const;
 
+    /** @brief Runs the specialization-specific response through its role object. */
+    std::string respondTo(const Incident& incident) const;
+
     /**
      * @brief Formats responder details as a readable string.
      * @return Formatted multi-property string.
@@ -120,6 +125,7 @@ private:
     ResponderSpecialization m_specialization;
     Position m_position;
     bool m_isAvailable;
+    std::shared_ptr<const ResponderRole> m_role;
 };
 
 } // namespace rescuegrid

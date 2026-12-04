@@ -16,6 +16,20 @@ RescueVehicle::RescueVehicle(const std::string& id,
     if (m_id.empty()) {
         throw std::invalid_argument("Vehicle ID cannot be empty.");
     }
+
+    switch (m_type) {
+        case VehicleType::FireEngine:
+            m_role = std::make_shared<FireEngineRole>();
+            break;
+        case VehicleType::Ambulance:
+            m_role = std::make_shared<AmbulanceRole>();
+            break;
+        case VehicleType::RescueVan:
+            m_role = std::make_shared<RescueVanRole>();
+            break;
+        default:
+            throw std::invalid_argument("Unknown vehicle type.");
+    }
 }
 
 const std::string& RescueVehicle::getId() const {
@@ -47,16 +61,11 @@ void RescueVehicle::setAvailability(bool available) {
 }
 
 std::string RescueVehicle::getTypeString() const {
-    switch (m_type) {
-        case VehicleType::FireEngine:
-            return "FireEngine";
-        case VehicleType::Ambulance:
-            return "Ambulance";
-        case VehicleType::RescueVan:
-            return "RescueVan";
-        default:
-            return "Unknown";
-    }
+    return m_role->getName();
+}
+
+std::string RescueVehicle::respondTo(const Incident& incident) const {
+    return m_role->respondTo(incident);
 }
 
 std::string RescueVehicle::toString() const {

@@ -1,10 +1,15 @@
 #include "rescuegrid/Position.h"
+#include "rescuegrid/CityGrid.h"
+#include "rescuegrid/SimulationEngine.h"
+#include "rescuegrid/RoutePlanner.h"
+#include "rescuegrid/EvacuationPlanner.h"
 #include "rescuegrid/Incident.h"
 #include "rescuegrid/Responder.h"
 #include "rescuegrid/RescueVehicle.h"
 #include "rescuegrid/RescueManager.h"
 
 #include <iostream>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <stdexcept>
@@ -62,6 +67,304 @@ bool testPositionCoordinates() {
     EXPECT_EQ(customPos.getX(), 15, "Custom Position X coordinate");
     EXPECT_EQ(customPos.getY(), -42, "Custom Position Y coordinate");
     EXPECT_EQ(customPos.toString(), "(15, -42)", "Custom Position toString format");
+
+    return true;
+}
+
+bool testCityGridBoundsAndTraversal() {
+    std::cout << "Running testCityGridBoundsAndTraversal...\n";
+
+    CityGrid grid(3, 2);
+    EXPECT_EQ(grid.getWidth(), 3, "City grid width");
+    EXPECT_EQ(grid.getHeight(), 2, "City grid height");
+    EXPECT_TRUE(grid.contains(Position(0, 0)), "Grid contains its origin");
+    EXPECT_TRUE(grid.contains(Position(2, 1)), "Grid contains its last cell");
+    EXPECT_TRUE(!grid.contains(Position(-1, 0)), "Grid rejects a negative column");
+    EXPECT_TRUE(!grid.contains(Position(3, 0)), "Grid rejects a column past its width");
+    EXPECT_TRUE(!grid.contains(Position(0, 2)), "Grid rejects a row past its height");
+
+    EXPECT_TRUE(grid.isTraversable(Position(1, 1)), "Cells are traversable by default");
+    EXPECT_TRUE(!grid.isHazardous(Position(1, 1)), "Cells are safe by default");
+    grid.setTraversable(Position(1, 1), false);
+    EXPECT_TRUE(!grid.isTraversable(Position(1, 1)), "A cell can be blocked");
+    EXPECT_TRUE(grid.isTraversable(Position(1, 0)), "Blocking one cell leaves neighbors unchanged");
+    grid.setTraversable(Position(1, 1), true);
+    EXPECT_TRUE(grid.isTraversable(Position(1, 1)), "A blocked cell can be reopened");
+
+    EXPECT_THROW(grid.isTraversable(Position(-1, 0)), std::out_of_range,
+                 "Traversability lookup rejects an out-of-bounds position");
+    EXPECT_THROW(grid.setTraversable(Position(3, 1), false), std::out_of_range,
+                 "Cell updates reject an out-of-bounds position");
+    EXPECT_THROW(CityGrid(0, 2), std::invalid_argument,
+                 "Zero-width grid is rejected");
+    EXPECT_THROW(CityGrid(2, -1), std::invalid_argument,
+                 "Negative-height grid is rejected");
+
+    return true;
+}
+
+bool testSimulationEngineDispatchTicks() {
+    std::cout << "Running testSimulationEngineDispatchTicks...\n";
+
+    RescueManager manager;
+    manager.registerIncident(Incident("INC-SIM-1", IncidentType::Flood, 3, Position(0, 0)));
+    manager.registerIncident(Incident("INC-SIM-2", IncidentType::Flood, 2, Position(1, 1)));
+    manager.registerIncident(Incident("INC-SIM-BLOCKED", IncidentType::StructuralCollapse, 4,
+                                      Position(3, 3)));
+    manager.registerResponder(Responder("R-SIM", "Simulation Responder",
+                                        ResponderSpecialization::Firefighter, Position(0, 0)));
+    manager.registerVehicle(RescueVehicle("V-SIM", VehicleType::FireEngine, Position(0, 0)));
+
+    CityGrid grid(3, 3);
+    SimulationEngine engine(manager, grid);
+
+    const TickResult firstTick = engine.step();
+    EXPECT_EQ(firstTick.tick, static_cast<std::size_t>(1), "First simulation tick number");
+    EXPECT_EQ(engine.getTickCount(), static_cast<std::size_t>(1), "Engine tick counter advances");
+    EXPECT_EQ(firstTick.dispatchedIncidentIds.size(), static_cast<std::size_t>(1),
+              "First tick dispatches one incident with the available resource pair");
+    EXPECT_EQ(firstTick.dispatchedIncidentIds[0], "INC-SIM-1",
+              "Incidents are considered in registration order");
+    EXPECT_EQ(firstTick.waitingIncidentIds.size(), static_cast<std::size_t>(2),
+              "Resource shortage and out-of-grid incident are deferred");
+    EXPECT_EQ(firstTick.waitingIncidentIds[0], "INC-SIM-2", "Resource shortage is reported as waiting");
+    EXPECT_EQ(firstTick.waitingIncidentIds[1], "INC-SIM-BLOCKED",
+              "Out-of-grid incident is reported as waiting");
+    EXPECT_EQ(manager.findIncident("INC-SIM-1")->getStatus(), IncidentStatus::InProgress,
+              "Automated dispatch advances a reported incident");
+    EXPECT_EQ(manager.findIncident("INC-SIM-2")->getStatus(), IncidentStatus::Reported,
+              "Undispatched incident remains reported");
+
+    manager.updateIncidentStatus("INC-SIM-1", IncidentStatus::Resolved);
+    const TickResult secondTick = engine.step();
+    EXPECT_EQ(secondTick.tick, static_cast<std::size_t>(2), "Second simulation tick number");
+    EXPECT_EQ(secondTick.dispatchedIncidentIds.size(), static_cast<std::size_t>(1),
+              "Returned resources allow the next reported incident to dispatch");
+    EXPECT_EQ(secondTick.dispatchedIncidentIds[0], "INC-SIM-2",
+              "Waiting incident is retried on a later tick");
+
+    return true;
+}
+
+bool testRouteAwareDispatchSelection() {
+    std::cout << "Running testRouteAwareDispatchSelection...\n";
+
+    RescueManager manager;
+    manager.registerIncident(Incident("INC-ROUTE-DISPATCH", IncidentType::Flood, 3,
+                                      Position(6, 0)));
+    manager.registerResponder(Responder("R-FAR", "Far Responder",
+                                        ResponderSpecialization::Firefighter, Position(0, 0)));
+    manager.registerResponder(Responder("R-NEAR", "Near Responder",
+                                        ResponderSpecialization::Paramedic, Position(5, 0)));
+    manager.registerVehicle(RescueVehicle("V-FAR", VehicleType::RescueVan, Position(0, 2)));
+    manager.registerVehicle(RescueVehicle("V-NEAR", VehicleType::Ambulance, Position(5, 1)));
+
+    CityGrid grid(7, 3);
+    SimulationEngine engine(manager, grid);
+    const TickResult result = engine.step();
+
+    EXPECT_EQ(result.dispatchedIncidentIds.size(), static_cast<std::size_t>(1),
+              "Route-aware engine dispatches the incident");
+    const Incident* incident = manager.findIncident("INC-ROUTE-DISPATCH");
+    EXPECT_TRUE(incident != nullptr, "Incident remains registered");
+    EXPECT_EQ(incident->getAssignedResponderId(), "R-NEAR",
+              "Engine selects the responder with the shortest safe route");
+    EXPECT_EQ(incident->getAssignedVehicleId(), "V-NEAR",
+              "Engine selects the vehicle with the shortest safe route");
+    EXPECT_TRUE(manager.findResponder("R-FAR")->isAvailable(),
+                "Unselected responder remains available");
+    EXPECT_TRUE(manager.findVehicle("V-FAR")->isAvailable(),
+                "Unselected vehicle remains available");
+
+    RescueManager blockedManager;
+    blockedManager.registerIncident(Incident("INC-NO-ROUTE", IncidentType::Flood, 2,
+                                             Position(6, 1)));
+    blockedManager.registerResponder(Responder("R-ISOLATED", "Isolated Responder",
+                                               ResponderSpecialization::RescueSpecialist,
+                                               Position(0, 1)));
+    blockedManager.registerVehicle(RescueVehicle("V-ISOLATED", VehicleType::RescueVan,
+                                                 Position(0, 0)));
+    CityGrid dividedGrid(7, 3);
+    for (int row = 0; row < dividedGrid.getHeight(); ++row) {
+        dividedGrid.setTraversable(Position(3, row), false);
+    }
+    SimulationEngine blockedEngine(blockedManager, dividedGrid);
+    const TickResult blockedResult = blockedEngine.step();
+    EXPECT_TRUE(blockedResult.dispatchedIncidentIds.empty(),
+                "Engine does not dispatch resources without a safe route");
+    EXPECT_EQ(blockedResult.waitingIncidentIds.size(), static_cast<std::size_t>(1),
+              "Incident with no reachable resource pair remains waiting");
+    EXPECT_EQ(blockedManager.findIncident("INC-NO-ROUTE")->getStatus(), IncidentStatus::Reported,
+              "Unreachable incident remains reported");
+
+    return true;
+}
+
+bool testFireHazardPropagation() {
+    std::cout << "Running testFireHazardPropagation...\n";
+
+    RescueManager manager;
+    manager.registerIncident(Incident("INC-FIRE-SPREAD", IncidentType::Fire, 4, Position(1, 2)));
+
+    CityGrid grid(5, 5);
+    for (int row = 0; row < grid.getHeight(); ++row) {
+        grid.setTraversable(Position(2, row), false);
+    }
+    SimulationEngine engine(manager, grid);
+
+    engine.step();
+    EXPECT_TRUE(grid.isHazardous(Position(1, 2)), "Active fire marks its origin hazardous");
+    EXPECT_TRUE(grid.isHazardous(Position(1, 1)), "Fire spreads one orthogonal cell in the first tick");
+    EXPECT_TRUE(!grid.isHazardous(Position(2, 2)), "Fire does not enter a blocked cell");
+    EXPECT_TRUE(!grid.isHazardous(Position(3, 2)), "Fire cannot cross a blocked barrier");
+
+    engine.step();
+    EXPECT_TRUE(grid.isHazardous(Position(1, 0)), "Fire front expands one more cell on the next tick");
+    EXPECT_TRUE(!grid.isHazardous(Position(3, 2)), "Blocked barrier continues to contain the fire");
+
+    manager.updateIncidentStatus("INC-FIRE-SPREAD", IncidentStatus::Resolved);
+    engine.step();
+    EXPECT_TRUE(!grid.isHazardous(Position(0, 0)), "Resolved fire no longer expands its hazard area");
+
+    return true;
+}
+
+bool testShortestSafeRoutes() {
+    std::cout << "Running testShortestSafeRoutes...\n";
+
+    CityGrid grid(5, 5);
+    RoutePlanner planner(grid);
+    std::vector<Position> path = planner.findShortestPath(Position(0, 0), Position(4, 0));
+    EXPECT_EQ(path.size(), static_cast<std::size_t>(5), "Open-grid shortest path length includes endpoints");
+    EXPECT_EQ(path.front(), Position(0, 0), "Path begins at the requested start");
+    EXPECT_EQ(path.back(), Position(4, 0), "Path ends at the requested goal");
+
+    grid.setTraversable(Position(2, 0), false);
+    grid.setHazardous(Position(2, 1), true);
+    path = planner.findShortestPath(Position(0, 0), Position(4, 0));
+    EXPECT_TRUE(!path.empty(), "A safe detour is found around a blocked and hazardous route");
+    EXPECT_EQ(path.size(), static_cast<std::size_t>(9), "BFS returns a minimum-length detour");
+    for (std::size_t index = 0; index < path.size(); ++index) {
+        EXPECT_TRUE(grid.isTraversable(path[index]), "Route avoids blocked cells");
+        EXPECT_TRUE(!grid.isHazardous(path[index]), "Route avoids hazardous cells");
+        if (index > 0) {
+            const int dx = path[index].getX() - path[index - 1].getX();
+            const int dy = path[index].getY() - path[index - 1].getY();
+            EXPECT_EQ(std::abs(dx) + std::abs(dy), 1, "Adjacent route points are one grid step apart");
+        }
+    }
+
+    for (int row = 0; row < grid.getHeight(); ++row) {
+        grid.setTraversable(Position(2, row), false);
+    }
+    EXPECT_TRUE(planner.findShortestPath(Position(0, 2), Position(4, 2)).empty(),
+                "Planner returns no route when a full barrier separates endpoints");
+    EXPECT_TRUE(planner.findShortestPath(Position(-1, 0), Position(4, 0)).empty(),
+                "Planner rejects an out-of-grid start");
+    EXPECT_TRUE(planner.findShortestPath(Position(0, 0), Position(5, 0)).empty(),
+                "Planner rejects an out-of-grid goal");
+    EXPECT_EQ(planner.findShortestPath(Position(0, 0), Position(0, 0)).size(),
+              static_cast<std::size_t>(1), "A safe route from a point to itself contains one cell");
+
+    return true;
+}
+
+bool testCapacityAwareEvacuationPlanning() {
+    std::cout << "Running testCapacityAwareEvacuationPlanning...\n";
+
+    CityGrid grid(6, 4);
+    grid.setTraversable(Position(1, 0), false);
+    grid.setHazardous(Position(1, 1), true);
+    const EvacuationPlanner planner(grid);
+
+    const std::vector<EvacuationRequest> requests = {
+        {"REQ-1", Position(0, 0), 3},
+        {"REQ-2", Position(0, 3), 4},
+        {"REQ-3", Position(4, 3), 3},
+        {"REQ-4", Position(0, 2), 2}
+    };
+    const std::vector<Shelter> shelters = {
+        {"SHELTER-NEAR", Position(2, 0), 3},
+        {"SHELTER-FAR", Position(5, 3), 7}
+    };
+
+    const EvacuationPlan plan = planner.createPlan(requests, shelters);
+    EXPECT_EQ(plan.assignments.size(), static_cast<std::size_t>(4),
+              "Assignments may split requests across multiple shelters");
+    EXPECT_EQ(plan.assignments[0].requestId, "REQ-1", "Assignment output follows request order");
+    EXPECT_EQ(plan.assignments[0].shelterId, "SHELTER-NEAR",
+              "Request uses the lowest-cost shelter capacity");
+    EXPECT_EQ(plan.assignments[0].evacueeCount, static_cast<std::size_t>(1),
+              "Only the evacuees needed to minimize total travel distance use this shelter");
+    EXPECT_EQ(plan.assignments[1].shelterId, "SHELTER-FAR",
+              "Request is assigned to a farther shelter when capacity requires it");
+    EXPECT_EQ(plan.assignments[2].requestId, "REQ-3", "Later request uses remaining capacity");
+    EXPECT_EQ(plan.assignments[2].shelterId, "SHELTER-FAR", "Far shelter fills to its capacity");
+    EXPECT_EQ(plan.assignments[3].requestId, "REQ-4", "Later request can use capacity left by optimization");
+    EXPECT_EQ(plan.assignments[3].shelterId, "SHELTER-NEAR", "Remaining near capacity is used");
+    EXPECT_EQ(plan.unassignedRequestIds.size(), static_cast<std::size_t>(1),
+              "Requests with evacuees left after allocation are identified");
+    EXPECT_EQ(plan.unassignedRequestIds[0], "REQ-1", "Partial allocation is identified by request ID");
+    EXPECT_EQ(plan.totalEvacueesAssigned, static_cast<std::size_t>(10),
+              "Plan reports the total number of assigned evacuees");
+    EXPECT_EQ(plan.unassignedEvacuees[0].count, static_cast<std::size_t>(2),
+              "Plan reports the remaining evacuee count for a partial request");
+
+    for (const auto& assignment : plan.assignments) {
+        EXPECT_TRUE(!assignment.route.empty(), "Every assignment includes a safe route");
+        const std::size_t requestIndex = assignment.requestId == "REQ-1" ? 0 :
+                                         assignment.requestId == "REQ-2" ? 1 :
+                                         assignment.requestId == "REQ-3" ? 2 : 3;
+        EXPECT_EQ(assignment.route.front(), requests[requestIndex].origin,
+                  "Evacuation route begins at the request location");
+        for (const Position& position : assignment.route) {
+            EXPECT_TRUE(grid.isTraversable(position), "Evacuation route avoids blocked cells");
+            EXPECT_TRUE(!grid.isHazardous(position), "Evacuation route avoids hazardous cells");
+        }
+    }
+
+    CityGrid dividedGrid(4, 2);
+    for (int row = 0; row < dividedGrid.getHeight(); ++row) {
+        dividedGrid.setTraversable(Position(1, row), false);
+    }
+    const EvacuationPlanner dividedPlanner(dividedGrid);
+    const EvacuationPlan unreachable = dividedPlanner.createPlan(
+        {{"REQ-ISOLATED", Position(0, 0), 1}},
+        {{"SHELTER-OTHER-SIDE", Position(3, 0), 5}});
+    EXPECT_TRUE(unreachable.assignments.empty(), "Unreachable requests receive no assignment");
+    EXPECT_EQ(unreachable.unassignedRequestIds[0], "REQ-ISOLATED",
+              "Unreachable request is reported as unassigned");
+
+    EXPECT_THROW(planner.createPlan({{"DUP", Position(0, 0), 1},
+                                     {"DUP", Position(0, 1), 1}}, shelters),
+                 std::invalid_argument, "Duplicate request IDs are rejected");
+    EXPECT_THROW(planner.createPlan(requests, {{"DUP", Position(0, 0), 2},
+                                               {"DUP", Position(5, 3), 2}}),
+                 std::invalid_argument, "Duplicate shelter IDs are rejected");
+
+    CityGrid optimizationGrid(7, 2);
+    const EvacuationPlanner optimizationPlanner(optimizationGrid);
+    const EvacuationPlan optimized = optimizationPlanner.createPlan(
+        {{"GROUP-A", Position(0, 0), 2}, {"GROUP-B", Position(0, 0), 3}},
+        {{"NEAR", Position(1, 0), 3}, {"FAR", Position(6, 0), 2}});
+    EXPECT_EQ(optimized.totalEvacueesAssigned, static_cast<std::size_t>(5),
+              "Global allocation maximizes the number evacuated");
+    EXPECT_EQ(optimized.assignments.size(), static_cast<std::size_t>(3),
+              "A group can split across shelters when this uses more total capacity");
+    EXPECT_EQ(optimized.assignments[0].requestId, "GROUP-A",
+              "Minimum-distance flow preserves the nearer assignment first");
+    EXPECT_EQ(optimized.assignments[0].shelterId, "NEAR",
+              "Closer shelter is used for the first group");
+    EXPECT_EQ(optimized.assignments[1].requestId, "GROUP-B",
+              "Remaining group is partially assigned to the near shelter");
+    EXPECT_EQ(optimized.assignments[1].shelterId, "NEAR",
+              "Near shelter is filled before using a farther route");
+    EXPECT_EQ(optimized.assignments[2].requestId, "GROUP-B",
+              "Remaining evacuees from a split group receive their own route assignment");
+    EXPECT_EQ(optimized.assignments[2].shelterId, "FAR",
+              "Second shelter receives the remaining group members");
+    EXPECT_TRUE(optimized.unassignedRequestIds.empty(),
+                "No request remains partially unassigned when capacity is sufficient");
 
     return true;
 }
@@ -181,6 +484,29 @@ bool testResponderConstructionAndUpdates() {
     return true;
 }
 
+bool testResponderPolymorphicRoles() {
+    std::cout << "Running testResponderPolymorphicRoles...\n";
+
+    Incident incident("INC-ROLE", IncidentType::Fire, 3, Position(7, 9));
+    const std::vector<Responder> responders = {
+        Responder("R-FIRE", "Fire Responder", ResponderSpecialization::Firefighter, Position()),
+        Responder("R-MED", "Medical Responder", ResponderSpecialization::Paramedic, Position()),
+        Responder("R-RESCUE", "Rescue Responder", ResponderSpecialization::RescueSpecialist, Position())
+    };
+
+    EXPECT_EQ(responders[0].respondTo(incident),
+              "Firefighter responding to Fire at (7, 9).",
+              "Firefighter role dispatches its specialized behavior");
+    EXPECT_EQ(responders[1].respondTo(incident),
+              "Paramedic providing medical support at (7, 9).",
+              "Paramedic role dispatches its specialized behavior");
+    EXPECT_EQ(responders[2].respondTo(incident),
+              "Rescue specialist securing the scene at (7, 9).",
+              "Rescue specialist role dispatches its specialized behavior");
+
+    return true;
+}
+
 bool testRescueVehicleConstructionAndUpdates() {
     std::cout << "Running testRescueVehicleConstructionAndUpdates...\n";
 
@@ -216,6 +542,29 @@ bool testRescueVehicleConstructionAndUpdates() {
         std::invalid_argument,
         "Empty Vehicle ID should throw invalid_argument"
     );
+
+    return true;
+}
+
+bool testVehiclePolymorphicRoles() {
+    std::cout << "Running testVehiclePolymorphicRoles...\n";
+
+    Incident incident("INC-VEH-ROLE", IncidentType::StructuralCollapse, 4, Position(12, 5));
+    const std::vector<RescueVehicle> vehicles = {
+        RescueVehicle("V-FIRE", VehicleType::FireEngine, Position()),
+        RescueVehicle("V-AMB", VehicleType::Ambulance, Position()),
+        RescueVehicle("V-VAN", VehicleType::RescueVan, Position())
+    };
+
+    EXPECT_EQ(vehicles[0].respondTo(incident),
+              "Fire engine deploying suppression equipment at (12, 5).",
+              "Fire engine role dispatches its specialized behavior");
+    EXPECT_EQ(vehicles[1].respondTo(incident),
+              "Ambulance providing patient care at (12, 5).",
+              "Ambulance role dispatches its specialized behavior");
+    EXPECT_EQ(vehicles[2].respondTo(incident),
+              "Rescue van delivering specialist equipment at (12, 5).",
+              "Rescue van role dispatches its specialized behavior");
 
     return true;
 }
@@ -697,11 +1046,35 @@ int main() {
     std::cout << "========================================\n";
 
     int passed = 0;
-    int total = 13;
+    int total = 21;
 
     // Phase 2 Core Tests
     if (testPositionCoordinates()) {
         std::cout << "  [PASS] testPositionCoordinates\n";
+        passed++;
+    }
+    if (testCityGridBoundsAndTraversal()) {
+        std::cout << "  [PASS] testCityGridBoundsAndTraversal\n";
+        passed++;
+    }
+    if (testSimulationEngineDispatchTicks()) {
+        std::cout << "  [PASS] testSimulationEngineDispatchTicks\n";
+        passed++;
+    }
+    if (testRouteAwareDispatchSelection()) {
+        std::cout << "  [PASS] testRouteAwareDispatchSelection\n";
+        passed++;
+    }
+    if (testFireHazardPropagation()) {
+        std::cout << "  [PASS] testFireHazardPropagation\n";
+        passed++;
+    }
+    if (testShortestSafeRoutes()) {
+        std::cout << "  [PASS] testShortestSafeRoutes\n";
+        passed++;
+    }
+    if (testCapacityAwareEvacuationPlanning()) {
+        std::cout << "  [PASS] testCapacityAwareEvacuationPlanning\n";
         passed++;
     }
     if (testIncidentConstructionAndValidation()) {
@@ -716,8 +1089,16 @@ int main() {
         std::cout << "  [PASS] testResponderConstructionAndUpdates\n";
         passed++;
     }
+    if (testResponderPolymorphicRoles()) {
+        std::cout << "  [PASS] testResponderPolymorphicRoles\n";
+        passed++;
+    }
     if (testRescueVehicleConstructionAndUpdates()) {
         std::cout << "  [PASS] testRescueVehicleConstructionAndUpdates\n";
+        passed++;
+    }
+    if (testVehiclePolymorphicRoles()) {
+        std::cout << "  [PASS] testVehiclePolymorphicRoles\n";
         passed++;
     }
 
